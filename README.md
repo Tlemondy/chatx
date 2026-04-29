@@ -34,11 +34,10 @@ npm run server
 Start clients in separate terminals:
 
 ```sh
-node src/client.js --config config.json --user alice
-node src/client.js --config config.json --user bob
+npm start
 ```
 
-On first startup, each client creates an encrypted local identity file and prompts for a passphrase. The raw private encryption key and raw signing key are never written to disk unencrypted.
+The client prompts for `login` or `register`. Register creates an encrypted local identity file and refuses usernames already registered on the server. Login asks for your username and password. The raw private encryption key and raw signing key are never written to disk unencrypted.
 
 In the client:
 
@@ -57,7 +56,7 @@ hello everyone
 To switch back to an existing group in the same client session:
 
 ```text
-/group friends
+/groupto friends
 ```
 
 ## Mac Mini Server Setup
@@ -101,7 +100,7 @@ Send `chatx-share.zip`. The recipient unzips it, installs dependencies, and star
 ```sh
 cd chatx
 npm install
-node src/client.js --config config.json --user theirname
+npm start
 ```
 
 For easier updates, publish the project to a Git repo and have each person install it with `git clone` instead of a zip. Then future updates are:
@@ -264,11 +263,11 @@ Useful group commands:
 
 ```text
 /group create name user1 user2
-/group name
-/groups
+/groupto name
+/list groups
 ```
 
-Groups are local to the running client session. If Alice, Bob, and Charlie all want to reply to the same group, each person should create a local group containing the other members. Group names are visible after decryption on recipient clients, but not to the server.
+Groups are saved locally in an encrypted per-user groups file. If Alice, Bob, and Charlie all want to reply to the same group, each person should create a local group containing the other members once, then use `/groupto name` after future logins. Group names are visible after decryption on recipient clients, but not to the server.
 
 ## Optional Padding
 
