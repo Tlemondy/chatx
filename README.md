@@ -132,10 +132,19 @@ hello
 Useful commands:
 
 ```text
+/help
 /login
+/whoami
 /lookup username
 /to username
+/target
 /quit
+```
+
+After selecting a recipient, sent messages are echoed locally as:
+
+```text
+yourname -> alice: hello
 ```
 
 ## Group Chat
@@ -160,7 +169,57 @@ List saved groups:
 /list groups
 ```
 
+Leave a saved group on the current device:
+
+```text
+/leave friends
+```
+
 Group messages are sent as separate encrypted packets to each member. The server does not store group names or group membership lists.
+
+After login, saved groups are displayed automatically. Sent group messages are echoed locally as:
+
+```text
+[friends] yourname: hello everyone
+```
+
+Use `/to username` to switch from a group back to a direct message. Use `/groupto name` to switch between groups.
+
+## Client Commands
+
+The client includes an in-app help screen:
+
+```text
+/help
+```
+
+Commands:
+
+```text
+/help                         Show command help.
+/clear                        Clear the terminal display locally.
+/login                        Show the logged-in username and current target.
+/whoami                       Alias for /login.
+/lookup username              Fetch and cache a user public profile.
+/to username                  Switch to a direct message target.
+/target                       Show the current send target.
+/group create name user...    Create a local group and send encrypted invites.
+/groupto name                 Switch to a saved group.
+/group name                   Alias for /groupto name.
+/list groups                  List saved groups.
+/groups                       Alias for /list groups.
+/leave name                   Remove a saved group from this device.
+/group leave name             Alias for /leave name.
+/quit                         Close the client.
+```
+
+The prompt shows the current target:
+
+```text
+alice [to:bob]>
+alice [group:friends]>
+alice [no target]>
+```
 
 ## Updates
 
