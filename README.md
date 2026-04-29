@@ -1,19 +1,51 @@
 # chatx
 
-`chatx` is a small encrypted terminal chat app for personal devices connecting to a Mac mini server. It uses WSS for transport and libsodium for message encryption, signing, local key encryption, padding, and randomness.
+`chatx` is a terminal-based encrypted chat application. It uses secure WebSockets for transport and libsodium for message encryption, signatures, local key encryption, padding, and randomness.
 
-This is for privacy-preserving messaging between your own devices. It is not designed for stealth, workplace monitoring bypass, malware, or covert network access.
+The server routes encrypted packets only. It never receives plaintext message bodies or private keys.
 
-## Local Setup
+This project is intended for privacy-preserving messaging between trusted personal devices. It is not designed for stealth, workplace monitoring bypass, malware, covert access, or evading network administration.
 
-Install dependencies:
+## Features
+
+- End-to-end encrypted direct messages
+- Client-side group chat with encrypted group invites
+- Message signatures and verification
+- Encrypted local identity files
+- Optional message padding
+- Optional delayed sending
+- Optional encrypted cover traffic
+- WSS/TLS by default
+- Local JSON storage only
+- Configurable server host and port
+- Optional Cloudflare Tunnel deployment
+
+## Requirements
+
+- Node.js 20 or newer
+- npm
+- OpenSSL for local development certificates
+- Optional: `cloudflared` for Cloudflare Tunnel deployment
+
+## Installation
+
+```sh
+git clone REPOSITORY_URL chatx
+cd chatx
+npm install
+cp config.example.json config.json
+```
+
+If you received the project as a zip, unzip it, enter the `chatx` directory, then run:
 
 ```sh
 npm install
 cp config.example.json config.json
 ```
 
-Generate local TLS certificates:
+## TLS Certificates
+
+For local development, generate a self-signed certificate:
 
 ```sh
 mkdir -p certs
@@ -25,52 +57,28 @@ openssl req -x509 -newkey rsa:4096 -nodes \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 ```
 
+The example config uses these files:
+
+```json
+{
+  "server": {
+    "tls": {
+      "certFile": "certs/localhost.crt",
+      "keyFile": "certs/localhost.key"
+    }
+  }
+}
+```
+
+## Running The Server
+
 Start the server:
 
 ```sh
 npm run server
 ```
 
-Start clients in separate terminals:
-
-```sh
-npm start
-```
-
-The client prompts for `login` or `register`. Register creates an encrypted local identity file and refuses usernames already registered on the server. Login asks for your username and password. The raw private encryption key and raw signing key are never written to disk unencrypted.
-
-In the client:
-
-```text
-/to bob
-hello
-```
-
-For a group chat, each client creates a local group and sends one encrypted copy to each member:
-
-```text
-/group create friends alice bob charlie
-hello everyone
-```
-
-To switch back to an existing group in the same client session:
-
-```text
-/groupto friends
-```
-
-## Mac Mini Server Setup
-
-On the Mac mini:
-
-1. Install Node.js 20 or newer.
-2. Put this project in a local folder.
-3. Run `npm install`.
-4. Copy `config.example.json` to `config.json`.
-5. Generate TLS certificates.
-6. Start `npm run server`.
-
-The server bind address is configurable:
+By default, the server binds to localhost:
 
 ```json
 {
@@ -81,95 +89,138 @@ The server bind address is configurable:
 }
 ```
 
-The default host is localhost for safety. Change it only when you intend to accept connections from other devices.
+Keep the default localhost bind unless you explicitly intend to expose the server on another interface.
 
-## Sharing And Updates
+## Running The Client
 
-For one-off sharing, zip the app without private data:
-
-```sh
-cd /Volumes/Kingston/Dev
-zip -r chatx-share.zip chatx \
-  -x "chatx/node_modules/*" \
-  -x "chatx/data/*" \
-  -x "chatx/certs/*"
-```
-
-Send `chatx-share.zip`. The recipient unzips it, installs dependencies, and starts a client:
+Start the client:
 
 ```sh
-cd chatx
-npm install
 npm start
 ```
 
-For easier updates, publish the project to a Git repo and have each person install it with `git clone` instead of a zip. Then future updates are:
+The client prompts for:
+
+```text
+login
+```
+
+or:
+
+```text
+register
+```
+
+Registration creates an encrypted local identity file. Login asks for the username and password for that local identity.
+
+Private encryption and signing keys stay local and are stored encrypted at rest.
+
+## Direct Messages
+
+Select a recipient:
+
+```text
+/to alice
+```
+
+Send a message by typing normally:
+
+```text
+hello
+```
+
+Useful commands:
+
+```text
+/login
+/lookup username
+/to username
+/quit
+```
+
+## Group Chat
+
+Create a group:
+
+```text
+/group create friends alice bob charlie
+```
+
+The creator resolves each username, saves the group locally, and sends every listed member an encrypted group invite.
+
+Invited clients automatically save the group after decrypting the invite. Members can then switch to the group with:
+
+```text
+/groupto friends
+```
+
+List saved groups:
+
+```text
+/list groups
+```
+
+Group messages are sent as separate encrypted packets to each member. The server does not store group names or group membership lists.
+
+## Updates
+
+If installed from Git:
 
 ```sh
 cd chatx
 npm run update
 ```
 
-`npm run update` runs `git pull --ff-only` and `npm install`, then the user restarts their client. This is intentionally user-triggered; the app does not silently change code on someone else's device.
+Then restart the client or server.
+
+If installed from a zip, replace the application files with a newer zip. Preserve local runtime data if needed:
+
+```text
+data/clients/*.identity.json
+data/clients/*.groups.json
+```
 
 Do not share private runtime files:
 
-- `data/clients/*.identity.json`
-- `data/server/*`
-- `certs/*.key`
+```text
+data/clients/*.identity.json
+data/clients/*.groups.json
+data/server/*
+certs/*.key
+```
 
-## Cloudflare Tunnel Setup
+## Clearing Server Message Storage
 
-Cloudflare Tunnel lets the Mac mini keep `chatx` bound to localhost while `cloudflared` exposes it through a public `https://` / `wss://` hostname. This avoids router port forwarding.
+The server stores encrypted message records in:
 
-Keep the server config bound to localhost:
+```text
+data/server/messages.json
+```
+
+To clear stored server message records:
+
+```sh
+npm run clear:messages
+```
+
+This does not delete registered users, local identities, or saved local groups. Any undelivered queued messages on the server are lost.
+
+## Cloudflare Tunnel Deployment
+
+Cloudflare Tunnel can expose a localhost-bound server through a stable public WSS hostname without opening an inbound router port.
+
+Keep the chat server bound to localhost:
 
 ```json
 {
   "server": {
     "host": "127.0.0.1",
-    "port": 8443,
-    "tls": {
-      "certFile": "certs/localhost.crt",
-      "keyFile": "certs/localhost.key"
-    },
-    "allowPlainWs": false,
-    "dataDir": "data/server"
+    "port": 8443
   }
 }
 ```
 
-Start `chatx` on the Mac mini:
-
-```sh
-npm run server
-```
-
-In a second terminal, start a quick Cloudflare Tunnel:
-
-```sh
-cloudflared tunnel --url https://127.0.0.1:8443 --no-tls-verify
-```
-
-`cloudflared` prints a public hostname like:
-
-```text
-https://example-name.trycloudflare.com
-```
-
-Clients should use the same hostname with `wss://`:
-
-```json
-{
-  "client": {
-    "serverUrl": "wss://example-name.trycloudflare.com",
-    "devModeAllowPlainWs": false,
-    "tlsRejectUnauthorized": false
-  }
-}
-```
-
-Quick tunnels are useful for testing but the hostname changes. For regular use, create a named tunnel and route a hostname from a domain managed by Cloudflare:
+Create a named tunnel:
 
 ```sh
 cloudflared tunnel login
@@ -181,7 +232,7 @@ Create `~/.cloudflared/chatx.yml`:
 
 ```yaml
 tunnel: chatx
-credentials-file: /Users/YOUR_MAC_USER/.cloudflared/TUNNEL_ID.json
+credentials-file: /path/to/.cloudflared/TUNNEL_ID.json
 
 ingress:
   - hostname: chat.example.com
@@ -191,29 +242,27 @@ ingress:
   - service: http_status:404
 ```
 
-Run the named tunnel:
+Run the tunnel:
 
 ```sh
 cloudflared tunnel --config ~/.cloudflared/chatx.yml run chatx
 ```
 
-Then set clients to:
+Set clients to use the tunnel hostname:
 
 ```json
 {
   "client": {
-    "serverUrl": "wss://chat.example.com",
-    "devModeAllowPlainWs": false,
-    "tlsRejectUnauthorized": true
+    "serverUrl": "wss://chat.example.com"
   }
 }
 ```
 
-Cloudflare terminates the outer WSS connection at its edge and forwards traffic through the tunnel to the Mac mini. The application message body is still libsodium-encrypted before it reaches Cloudflare, so Cloudflare should only see WebSocket traffic containing ciphertext and opaque IDs, not plaintext chat contents. It can still observe connection metadata, timing, IP addresses, hostnames, and ciphertext sizes.
+Cloudflare terminates the outer WSS connection at its edge and forwards traffic through the tunnel. Chat message contents are still encrypted by the application before they reach Cloudflare, but Cloudflare can observe connection metadata, timing, hostnames, IP addresses, and ciphertext sizes.
 
-## TLS/WSS
+## Plain WebSocket Development Mode
 
-The server uses WSS when `server.tls.certFile` and `server.tls.keyFile` are configured. It refuses plaintext WebSocket unless this is explicitly set:
+Plain `ws://` is refused unless explicitly enabled in config:
 
 ```json
 {
@@ -227,11 +276,11 @@ The server uses WSS when `server.tls.certFile` and `server.tls.keyFile` are conf
 }
 ```
 
-Use plaintext only for deliberate local development. Normal setup should use `wss://`.
+Use this only for deliberate local development.
 
-## Metadata Reduction
+## Privacy Model
 
-Message transport and server message records contain:
+The server message records contain:
 
 - encrypted ciphertext
 - opaque sender ID
@@ -239,53 +288,13 @@ Message transport and server message records contain:
 - timestamp
 - delivery status
 
-Usernames are kept in the server user directory so clients can look up contacts, but usernames are not included in message payloads or message records. The server never receives private keys and never receives plaintext message bodies.
+Usernames are stored separately in the server user directory for contact lookup. Usernames are not included in message records.
 
-To clear stored server message records manually:
+Group chat uses encrypted client-side invites and client-side fan-out. The server does not need group records, group names, or group membership lists.
 
-```sh
-npm run clear:messages
-```
+## Optional Metadata Reduction
 
-This empties `data/server/messages.json`. It does not delete registered users, local identities, or saved local groups. Any undelivered queued messages on the server are lost.
-
-Group chat is implemented as client-side fan-out with encrypted invites. The server does not store group records, group names, or group membership lists. It only sees the separate per-recipient encrypted messages needed to deliver group invites and group messages.
-
-## Group Chat
-
-Create a group in the client:
-
-```text
-/group create friends alice bob charlie
-```
-
-That creates a local group named `friends`, resolves each username to its public keys, sends each member an encrypted group invite, and sets the group as the active target. Type a message normally after that:
-
-```text
-hello friends
-```
-
-The invited clients automatically save the group after decrypting the invite. After that, each member can use:
-
-```text
-/groupto friends
-```
-
-The client sends a separately encrypted and signed packet to each group member. The encrypted payload includes the group name, an opaque group ID, and the message text. The server only sees normal opaque sender and recipient IDs plus ciphertext.
-
-Useful group commands:
-
-```text
-/group create name user1 user2
-/groupto name
-/list groups
-```
-
-Groups are saved locally in an encrypted per-user groups file. If Alice creates a group with Bob and Charlie, Bob and Charlie receive encrypted invites and can then use `/groupto name` after future logins. Group names are visible after decryption on recipient clients, but not to the server.
-
-## Optional Padding
-
-Padding is enabled in the example config:
+Padding can reduce message-size leakage:
 
 ```json
 {
@@ -296,11 +305,7 @@ Padding is enabled in the example config:
 }
 ```
 
-The client pads the plaintext envelope before libsodium public-key encryption. Padding is removed after decryption. Messages larger than the biggest bucket are still sent, but their size is less protected.
-
-## Optional Delayed Sending
-
-Enable random send delay:
+Delayed sending can reduce exact timing correlation:
 
 ```json
 {
@@ -312,11 +317,7 @@ Enable random send delay:
 }
 ```
 
-This reduces exact timing correlation but makes chat feel less immediate.
-
-## Optional Cover Traffic
-
-Cover traffic is disabled by default:
+Cover traffic can send encrypted dummy packets:
 
 ```json
 {
@@ -324,28 +325,19 @@ Cover traffic is disabled by default:
     "enabled": true,
     "minMs": 30000,
     "maxMs": 90000,
-    "recipientUsername": "bob"
+    "recipientUsername": "alice"
   }
 }
 ```
 
-The client sends encrypted dummy packets at random intervals. Dummy packets use the same encrypted envelope format as real messages and are ignored after decryption. The server can still see that a packet was sent between two opaque IDs.
-
-## Message Signatures
-
-Each identity has:
-
-- a libsodium public-key encryption keypair
-- a libsodium signing keypair
-
-Outgoing encrypted message envelopes are signed. Recipients verify signatures using the sender public signing key. The client warns and discards messages when signature verification fails.
+Cover traffic is disabled by default.
 
 ## Threat Model
 
-This protects message contents from the server and from passive network observers. It also reduces some visible metadata by avoiding plaintext usernames in message records, using opaque IDs for routing, padding message sizes into buckets, and optionally delaying sends or adding dummy encrypted packets.
+This protects message contents from the server and from passive network observers. It reduces some metadata leakage by using opaque transport IDs, avoiding plaintext usernames in message records, padding encrypted payloads, optionally delaying sends, and optionally sending encrypted dummy packets.
 
-This does not make traffic invisible. The server can still observe connection times, IP addresses, opaque sender and recipient IDs, timestamps, delivery status, and ciphertext sizes. Cloudflare Tunnel avoids opening an inbound port on the Mac mini, but Cloudflare can still observe tunnel traffic metadata and the app-level ciphertext passing through its edge.
+This does not make traffic invisible. The server can still observe connection times, opaque sender and recipient IDs, timestamps, delivery status, and ciphertext sizes. Network intermediaries can still observe that traffic exists.
 
-This does not protect users on compromised, keylogged, or heavily monitored devices. It does not hide the fact that the app is running. It does not bypass workplace monitoring or device management. It does not provide anonymity against a server operator who can correlate user registration records, connection timing, and network addresses.
+This does not protect users on compromised, keylogged, or heavily monitored devices. It does not hide that the application is running. It does not provide anonymity against an operator who can correlate registration data, connection timing, and network metadata.
 
-No external cloud services or databases are used. Server state is stored as local JSON files under `data/server`.
+No external databases are used. Server state is stored as local JSON files under `data/server`.
