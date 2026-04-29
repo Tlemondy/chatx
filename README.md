@@ -241,7 +241,7 @@ Message transport and server message records contain:
 
 Usernames are kept in the server user directory so clients can look up contacts, but usernames are not included in message payloads or message records. The server never receives private keys and never receives plaintext message bodies.
 
-Group chat is implemented as client-side fan-out. The server does not store group records, group names, or group membership lists. It only sees the separate per-recipient encrypted messages needed to deliver the group message.
+Group chat is implemented as client-side fan-out with encrypted invites. The server does not store group records, group names, or group membership lists. It only sees the separate per-recipient encrypted messages needed to deliver group invites and group messages.
 
 ## Group Chat
 
@@ -251,10 +251,16 @@ Create a group in the client:
 /group create friends alice bob charlie
 ```
 
-That creates a local group named `friends`, resolves each username to its public keys, and sets the group as the active target. Type a message normally after that:
+That creates a local group named `friends`, resolves each username to its public keys, sends each member an encrypted group invite, and sets the group as the active target. Type a message normally after that:
 
 ```text
 hello friends
+```
+
+The invited clients automatically save the group after decrypting the invite. After that, each member can use:
+
+```text
+/groupto friends
 ```
 
 The client sends a separately encrypted and signed packet to each group member. The encrypted payload includes the group name, an opaque group ID, and the message text. The server only sees normal opaque sender and recipient IDs plus ciphertext.
@@ -267,7 +273,7 @@ Useful group commands:
 /list groups
 ```
 
-Groups are saved locally in an encrypted per-user groups file. If Alice, Bob, and Charlie all want to reply to the same group, each person should create a local group containing the other members once, then use `/groupto name` after future logins. Group names are visible after decryption on recipient clients, but not to the server.
+Groups are saved locally in an encrypted per-user groups file. If Alice creates a group with Bob and Charlie, Bob and Charlie receive encrypted invites and can then use `/groupto name` after future logins. Group names are visible after decryption on recipient clients, but not to the server.
 
 ## Optional Padding
 
