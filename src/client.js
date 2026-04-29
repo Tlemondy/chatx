@@ -166,6 +166,10 @@ ws.on('message', async (raw) => {
         return;
       }
       if (result.payload.kind === 'dummy') return;
+      if (result.payload.kind === 'group-invite') {
+        saveInvitedGroup(result.payload.body, sender);
+        return;
+      }
       if (result.payload.kind === 'group-message') {
         writeOutput(`[${result.payload.body.groupName}] ${sender.username}: ${result.payload.body.text}`);
         return;
@@ -274,6 +278,27 @@ function saveGroups() {
   }, identityPassphrase);
 }
 
+function storeGroup(group) {
+  groups.set(group.name, group);
+  for (const member of group.members) {
+    contacts.set(member.userId, member);
+    contacts.set(member.username, member);
+  }
+  saveGroups();
+}
+
+function saveInvitedGroup(invite, sender) {
+  const existing = groups.get(invite.groupName);
+  const members = (invite.members ?? []).filter((member) => member.userId !== identity.userId);
+  const group = {
+    groupId: invite.groupId,
+    name: invite.groupName,
+    members
+  };
+  storeGroup(group);
+  writeOutput(`${existing ? 'Updated' : 'Added'} group ${group.name} from ${sender.username}. Use /groupto ${group.name}`);
+}
+
 const session = await promptAuth();
 identity = session.identity;
 identityPassphrase = session.passphrase;
@@ -348,10 +373,17 @@ async function createGroup(name, memberNames) {
     name,
     members
   };
-  groups.set(name, group);
-  saveGroups();
+  storeGroup(group);
   activeTarget = { type: 'group', group };
-  writeOutput(`Group ${name} set with ${members.map((member) => member.username).join(', ')}`);
+  const invite = {
+    groupId: group.groupId,
+    groupName: group.name,
+    members: [publicProfile(identity), ...members]
+  };
+  for (const member of members) {
+    await sendEncrypted(member, invite, 'group-invite');
+  }
+  writeOutput(`Group ${name} set with ${members.map((member) => member.username).join(', ')}. Invites sent.`);
 }
 
 async function sendGroup(group, text) {
