@@ -1,0 +1,19 @@
+{
+  "name": "chatx",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-preserving encrypted terminal chat over WSS.",
+  "scripts": {
+    "server": "node src/server.js --config config.json",
+    "client": "node src/client.js --config config.json",
+    "update": "node scripts/update.js"
+  },
+  "dependencies": {
+    "libsodium-wrappers-sumo": "^0.7.15",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

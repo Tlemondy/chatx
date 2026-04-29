@@ -1,0 +1,33 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8443,
+    "tls": {
+      "certFile": "certs/localhost.crt",
+      "keyFile": "certs/localhost.key"
+    },
+    "allowPlainWs": false,
+    "dataDir": "data/server"
+  },
+  "client": {
+    "serverUrl": "wss://127.0.0.1:8443",
+    "devModeAllowPlainWs": false,
+    "tlsRejectUnauthorized": false,
+    "identityDir": "data/clients",
+    "padding": {
+      "enabled": true,
+      "buckets": [512, 1024, 2048, 4096]
+    },
+    "messageDelay": {
+      "enabled": false,
+      "minMs": 1000,
+      "maxMs": 5000
+    },
+    "coverTraffic": {
+      "enabled": false,
+      "minMs": 30000,
+      "maxMs": 90000,
+      "recipientUsername": ""
+    }
+  }
+}
