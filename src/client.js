@@ -6,11 +6,13 @@ import {
   createIdentity,
   decryptEnvelope,
   encryptEnvelope,
+  loadEncryptedJson,
   loadEncryptedIdentity,
   publicProfile,
   randomId,
   randomInt,
   ready,
+  saveEncryptedJson,
   saveEncryptedIdentity
 } from './crypto.js';
 
@@ -44,20 +46,11 @@ async function promptHidden(prompt) {
   return answer;
 }
 
-async function loadOrCreateIdentity(config, username) {
-  const identityFile = path.join(config.identityDir ?? 'data/clients', `${username}.identity.json`);
-  if (fs.existsSync(identityFile)) {
-    const passphrase = await promptHidden('Identity passphrase: ');
-    return loadEncryptedIdentity(identityFile, passphrase);
-  }
-
-  const passphrase = await promptHidden('Create identity passphrase: ');
-  const confirm = await promptHidden('Confirm identity passphrase: ');
-  if (passphrase !== confirm) throw new Error('Passphrases did not match.');
-  const identity = createIdentity(username);
-  saveEncryptedIdentity(identityFile, identity, passphrase);
-  console.log(`Created encrypted identity at ${identityFile}`);
-  return identity;
+async function promptText(prompt) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await question(rl, prompt);
+  rl.close();
+  return answer.trim();
 }
 
 function waitForOpen(ws) {
@@ -93,11 +86,6 @@ function writeOutput(message, level = 'log') {
 
 const args = parseArgs();
 const configFile = args.get('--config') ?? 'config.json';
-const username = args.get('--user');
-if (!username) {
-  console.error('Usage: node src/client.js --config config.json --user alice');
-  process.exit(1);
-}
 
 await ready();
 
@@ -107,10 +95,12 @@ if (serverUrl.startsWith('ws://') && config.devModeAllowPlainWs !== true) {
   throw new Error('Refusing unencrypted ws://. Set client.devModeAllowPlainWs=true only for explicit local dev mode.');
 }
 
-const identity = await loadOrCreateIdentity(config, username);
+let identity = null;
+let identityPassphrase = null;
 const contacts = new Map();
 const pendingMessagesBySender = new Map();
 const pendingLookupsByUsername = new Map();
+const pendingUsernameChecks = new Map();
 const groups = new Map();
 let activeTarget = null;
 
@@ -122,7 +112,14 @@ ws.on('message', async (raw) => {
   const packet = JSON.parse(raw.toString());
 
   if (packet.type === 'registered') {
-    writeOutput(`Connected as ${identity.username} (${identity.userId})`);
+    writeOutput(`Connected as ${identity?.username ?? 'unknown'} (${packet.userId})`);
+    return;
+  }
+
+  if (packet.type === 'checkUsername') {
+    const waiters = pendingUsernameChecks.get(packet.username) ?? [];
+    pendingUsernameChecks.delete(packet.username);
+    for (const resolve of waiters) resolve(packet.available === true);
     return;
   }
 
@@ -144,6 +141,7 @@ ws.on('message', async (raw) => {
   }
 
   if (packet.type === 'message') {
+    if (!identity) return;
     let sender = contacts.get(packet.senderId);
     if (!sender) {
       const pending = pendingMessagesBySender.get(packet.senderId) ?? [];
@@ -164,17 +162,17 @@ ws.on('message', async (raw) => {
       });
 
       if (!result.signatureOk) {
-        writeOutput(`WARNING: signature verification failed for message from ${packet.senderId} at ${packet.timestamp}`, 'warn');
+        writeOutput(`WARNING: signature verification failed for message from ${packet.senderId}`, 'warn');
         return;
       }
       if (result.payload.kind === 'dummy') return;
       if (result.payload.kind === 'group-message') {
-        writeOutput(`[${packet.timestamp}] [${result.payload.body.groupName}] ${sender.username}: ${result.payload.body.text}`);
+        writeOutput(`[${result.payload.body.groupName}] ${sender.username}: ${result.payload.body.text}`);
         return;
       }
-      writeOutput(`[${packet.timestamp}] ${sender.username}: ${result.payload.body}`);
+      writeOutput(`${sender.username}: ${result.payload.body}`);
     } catch (error) {
-      writeOutput(`WARNING: could not decrypt or verify message from ${packet.senderId} at ${packet.timestamp}: ${error.message}`, 'warn');
+      writeOutput(`WARNING: could not decrypt or verify message from ${packet.senderId}: ${error.message}`, 'warn');
     }
     return;
   }
@@ -185,6 +183,101 @@ ws.on('message', async (raw) => {
 });
 
 await waitForOpen(ws);
+
+function identityFile(username) {
+  return path.join(config.identityDir ?? 'data/clients', `${username}.identity.json`);
+}
+
+function groupsFile(username) {
+  return path.join(config.identityDir ?? 'data/clients', `${username}.groups.json`);
+}
+
+function checkUsernameAvailable(username) {
+  return new Promise((resolve) => {
+    const waiters = pendingUsernameChecks.get(username) ?? [];
+    waiters.push(resolve);
+    pendingUsernameChecks.set(username, waiters);
+    if (waiters.length === 1) {
+      ws.send(JSON.stringify({ type: 'checkUsername', username }));
+    }
+  });
+}
+
+async function loginIdentity(username = null) {
+  const selectedUsername = username ?? await promptText('Username: ');
+  if (!selectedUsername) throw new Error('Username is required.');
+  const file = identityFile(selectedUsername);
+  if (!fs.existsSync(file)) {
+    throw new Error(`No local identity exists for ${selectedUsername}. Register first.`);
+  }
+
+  const passphrase = await promptHidden('Password: ');
+  return {
+    identity: loadEncryptedIdentity(file, passphrase),
+    passphrase
+  };
+}
+
+async function registerIdentity() {
+  const selectedUsername = await promptText('Choose username: ');
+  if (!selectedUsername) throw new Error('Username is required.');
+  if (fs.existsSync(identityFile(selectedUsername))) {
+    throw new Error(`A local identity already exists for ${selectedUsername}. Use login.`);
+  }
+
+  const available = await checkUsernameAvailable(selectedUsername);
+  if (!available) {
+    throw new Error(`Username ${selectedUsername} is already registered.`);
+  }
+
+  const passphrase = await promptHidden('Create password: ');
+  const confirm = await promptHidden('Confirm password: ');
+  if (passphrase !== confirm) throw new Error('Passwords did not match.');
+
+  const newIdentity = createIdentity(selectedUsername);
+  saveEncryptedIdentity(identityFile(selectedUsername), newIdentity, passphrase);
+  console.log(`Created encrypted identity for ${selectedUsername}`);
+  return { identity: newIdentity, passphrase };
+}
+
+async function promptAuth() {
+  const argUsername = args.get('--user');
+  if (argUsername) return loginIdentity(argUsername);
+
+  while (true) {
+    const action = (await promptText('Login or register? [login/register]: ')).toLowerCase();
+    if (action === 'login' || action === 'l') return loginIdentity();
+    if (action === 'register' || action === 'r') return registerIdentity();
+    console.log('Type login or register.');
+  }
+}
+
+function loadSavedGroups() {
+  groups.clear();
+  const file = groupsFile(identity.username);
+  if (!fs.existsSync(file)) return;
+
+  const saved = loadEncryptedJson(file, identityPassphrase);
+  for (const group of saved.groups ?? []) {
+    groups.set(group.name, group);
+    for (const member of group.members ?? []) {
+      contacts.set(member.userId, member);
+      contacts.set(member.username, member);
+    }
+  }
+}
+
+function saveGroups() {
+  saveEncryptedJson(groupsFile(identity.username), {
+    version: 1,
+    groups: [...groups.values()]
+  }, identityPassphrase);
+}
+
+const session = await promptAuth();
+identity = session.identity;
+identityPassphrase = session.passphrase;
+loadSavedGroups();
 ws.send(JSON.stringify({ type: 'register', ...publicProfile(identity) }));
 
 function resolveLookup(username, user) {
@@ -256,6 +349,7 @@ async function createGroup(name, memberNames) {
     members
   };
   groups.set(name, group);
+  saveGroups();
   activeTarget = { type: 'group', group };
   writeOutput(`Group ${name} set with ${members.map((member) => member.username).join(', ')}`);
 }
@@ -286,7 +380,7 @@ function scheduleCoverTraffic() {
 scheduleCoverTraffic();
 
 rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: 'chatx> ' });
-console.log('Commands: /to username, /group create name user1 user2, /group name, /groups, /lookup username, /quit.');
+console.log('Commands: /login, /to username, /group create name user1 user2, /groupto name, /list groups, /lookup username, /quit.');
 rl.prompt();
 
 rl.on('line', async (line) => {
@@ -298,6 +392,11 @@ rl.on('line', async (line) => {
   if (text === '/quit') {
     rl.close();
     ws.close();
+    return;
+  }
+  if (text === '/login') {
+    writeOutput(`Logged in as ${identity.username} (${identity.userId})`);
+    rl.prompt();
     return;
   }
   if (text.startsWith('/lookup ')) {
@@ -327,9 +426,9 @@ rl.on('line', async (line) => {
     rl.prompt();
     return;
   }
-  if (text === '/groups') {
+  if (text === '/groups' || text === '/list groups') {
     if (groups.size === 0) {
-      writeOutput('No groups created in this client session.');
+      writeOutput('No saved groups.');
     } else {
       for (const group of groups.values()) {
         writeOutput(`${group.name}: ${group.members.map((member) => member.username).join(', ')}`);
@@ -338,8 +437,8 @@ rl.on('line', async (line) => {
     rl.prompt();
     return;
   }
-  if (text.startsWith('/group ')) {
-    const name = text.slice(7).trim();
+  if (text.startsWith('/groupto ') || text.startsWith('/group ')) {
+    const name = text.startsWith('/groupto ') ? text.slice(9).trim() : text.slice(7).trim();
     const group = groups.get(name);
     if (!group) {
       writeOutput(`Unknown group: ${name}`, 'warn');
@@ -351,7 +450,7 @@ rl.on('line', async (line) => {
     return;
   }
   if (!activeTarget) {
-    writeOutput('Set a recipient with /to username or a group with /group name.', 'warn');
+    writeOutput('Set a recipient with /to username or a group with /groupto name.', 'warn');
     rl.prompt();
     return;
   }
