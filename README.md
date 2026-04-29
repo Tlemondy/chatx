@@ -241,6 +241,14 @@ Message transport and server message records contain:
 
 Usernames are kept in the server user directory so clients can look up contacts, but usernames are not included in message payloads or message records. The server never receives private keys and never receives plaintext message bodies.
 
+To clear stored server message records manually:
+
+```sh
+npm run clear:messages
+```
+
+This empties `data/server/messages.json`. It does not delete registered users, local identities, or saved local groups. Any undelivered queued messages on the server are lost.
+
 Group chat is implemented as client-side fan-out with encrypted invites. The server does not store group records, group names, or group membership lists. It only sees the separate per-recipient encrypted messages needed to deliver group invites and group messages.
 
 ## Group Chat
