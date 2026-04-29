@@ -65,9 +65,21 @@ function delay(ms) {
 }
 
 let rl = null;
+let promptReady = false;
+
+function activeTargetLabel() {
+  if (!activeTarget) return 'no target';
+  if (activeTarget.type === 'group') return `group:${activeTarget.group.name}`;
+  return `to:${activeTarget.recipient.username}`;
+}
+
+function updatePrompt() {
+  if (!rl || !identity) return;
+  rl.setPrompt(`${identity.username} [${activeTargetLabel()}]> `);
+}
 
 function writeOutput(message, level = 'log') {
-  if (!rl) {
+  if (!rl || !promptReady) {
     console[level](message);
     return;
   }
@@ -77,6 +89,7 @@ function writeOutput(message, level = 'log') {
   readline.clearLine(process.stdout, 0);
   readline.cursorTo(process.stdout, 0);
   process.stdout.write(`${message}\n`);
+  updatePrompt();
   rl.prompt(true);
   rl.write(currentLine);
   if (currentCursor < currentLine.length) {
@@ -287,6 +300,53 @@ function storeGroup(group) {
   saveGroups();
 }
 
+function groupMemberNames(group) {
+  return group.members.map((member) => member.username).join(', ');
+}
+
+function showGroups() {
+  if (groups.size === 0) {
+    writeOutput('No saved groups. Create one with /group create name user1 user2');
+    return;
+  }
+
+  writeOutput('Saved groups:');
+  for (const group of groups.values()) {
+    const activeMarker = activeTarget?.type === 'group' && activeTarget.group.name === group.name ? ' *' : '';
+    writeOutput(`  ${group.name}${activeMarker}: ${groupMemberNames(group)}`);
+  }
+}
+
+function showHelp() {
+  const lines = [
+    'Commands:',
+    '  /help                         Show this help.',
+    '  /clear                        Clear the terminal display locally.',
+    '  /login                        Show the logged-in username and current target.',
+    '  /whoami                       Alias for /login.',
+    '  /lookup username              Fetch and cache a user public profile.',
+    '  /to username                  Switch to a direct message target.',
+    '  /target                       Show the current send target.',
+    '  /group create name user...    Create a local group and send encrypted invites.',
+    '  /groupto name                 Switch to a saved group.',
+    '  /group name                   Alias for /groupto name.',
+    '  /list groups                  List saved groups.',
+    '  /groups                       Alias for /list groups.',
+    '  /leave name                   Remove a saved group from this device.',
+    '  /group leave name             Alias for /leave name.',
+    '  /quit                         Close the client.',
+    '',
+    'Type normally after /to or /groupto to send to the active target.'
+  ];
+  for (const line of lines) writeOutput(line);
+}
+
+function clearScreen() {
+  readline.cursorTo(process.stdout, 0, 0);
+  readline.clearScreenDown(process.stdout);
+  updatePrompt();
+}
+
 function saveInvitedGroup(invite, sender) {
   const existing = groups.get(invite.groupName);
   const members = (invite.members ?? []).filter((member) => member.userId !== identity.userId);
@@ -375,6 +435,7 @@ async function createGroup(name, memberNames) {
   };
   storeGroup(group);
   activeTarget = { type: 'group', group };
+  updatePrompt();
   const invite = {
     groupId: group.groupId,
     groupName: group.name,
@@ -397,6 +458,22 @@ async function sendGroup(group, text) {
   }
 }
 
+function leaveGroup(name) {
+  const group = groups.get(name);
+  if (!group) {
+    writeOutput(`Unknown group: ${name}`, 'warn');
+    return;
+  }
+
+  groups.delete(name);
+  saveGroups();
+  if (activeTarget?.type === 'group' && activeTarget.group.name === name) {
+    activeTarget = null;
+    updatePrompt();
+  }
+  writeOutput(`Left group ${name} on this device.`);
+}
+
 function scheduleCoverTraffic() {
   const cover = config.coverTraffic;
   if (!cover?.enabled || !cover.recipientUsername) return;
@@ -412,7 +489,10 @@ function scheduleCoverTraffic() {
 scheduleCoverTraffic();
 
 rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: 'chatx> ' });
-console.log('Commands: /login, /to username, /group create name user1 user2, /groupto name, /list groups, /lookup username, /quit.');
+updatePrompt();
+console.log(`Logged in as ${identity.username}. Type /help for commands.`);
+showGroups();
+promptReady = true;
 rl.prompt();
 
 rl.on('line', async (line) => {
@@ -426,8 +506,23 @@ rl.on('line', async (line) => {
     ws.close();
     return;
   }
-  if (text === '/login') {
-    writeOutput(`Logged in as ${identity.username} (${identity.userId})`);
+  if (text === '/help') {
+    showHelp();
+    rl.prompt();
+    return;
+  }
+  if (text === '/clear') {
+    clearScreen();
+    rl.prompt();
+    return;
+  }
+  if (text === '/login' || text === '/whoami') {
+    writeOutput(`Logged in as ${identity.username} (${identity.userId}); current target: ${activeTargetLabel()}`);
+    rl.prompt();
+    return;
+  }
+  if (text === '/target') {
+    writeOutput(`Current target: ${activeTargetLabel()}`);
     rl.prompt();
     return;
   }
@@ -442,6 +537,7 @@ rl.on('line', async (line) => {
     const recipient = await lookupUser(name);
     if (recipient) {
       activeTarget = { type: 'user', recipient };
+      updatePrompt();
       writeOutput(`Recipient set to ${recipient.username} (${recipient.userId})`);
     }
     rl.prompt();
@@ -459,13 +555,14 @@ rl.on('line', async (line) => {
     return;
   }
   if (text === '/groups' || text === '/list groups') {
-    if (groups.size === 0) {
-      writeOutput('No saved groups.');
-    } else {
-      for (const group of groups.values()) {
-        writeOutput(`${group.name}: ${group.members.map((member) => member.username).join(', ')}`);
-      }
-    }
+    showGroups();
+    rl.prompt();
+    return;
+  }
+  if (text.startsWith('/group leave ') || text.startsWith('/leave ')) {
+    const name = text.startsWith('/group leave ') ? text.slice(13).trim() : text.slice(7).trim();
+    if (!name) writeOutput('Usage: /leave groupname', 'warn');
+    else leaveGroup(name);
     rl.prompt();
     return;
   }
@@ -473,9 +570,10 @@ rl.on('line', async (line) => {
     const name = text.startsWith('/groupto ') ? text.slice(9).trim() : text.slice(7).trim();
     const group = groups.get(name);
     if (!group) {
-      writeOutput(`Unknown group: ${name}`, 'warn');
+      writeOutput(`Unknown group: ${name}. Use /list groups to see saved groups.`, 'warn');
     } else {
       activeTarget = { type: 'group', group };
+      updatePrompt();
       writeOutput(`Group set to ${group.name}`);
     }
     rl.prompt();
@@ -488,8 +586,10 @@ rl.on('line', async (line) => {
   }
   if (activeTarget.type === 'group') {
     await sendGroup(activeTarget.group, text);
+    writeOutput(`[${activeTarget.group.name}] ${identity.username}: ${text}`);
   } else {
     await sendEncrypted(activeTarget.recipient, text);
+    writeOutput(`${identity.username} -> ${activeTarget.recipient.username}: ${text}`);
   }
   rl.prompt();
 });
