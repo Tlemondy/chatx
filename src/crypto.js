@@ -69,25 +69,35 @@ export function publicProfile(identity) {
 }
 
 export function saveEncryptedIdentity(filePath, identity, passphrase) {
+  saveEncryptedJson(filePath, identity, passphrase, publicProfile(identity));
+}
+
+export function saveEncryptedJson(filePath, data, passphrase, publicData = undefined) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
   const nonce = sodium.randombytes_buf(sodium.crypto_secretbox_NONCEBYTES);
   const key = deriveKey(passphrase, salt);
-  const plaintext = TEXT_ENCODER.encode(JSON.stringify(identity));
+  const plaintext = TEXT_ENCODER.encode(JSON.stringify(data));
   const box = sodium.crypto_secretbox_easy(plaintext, nonce, key);
 
-  fs.writeFileSync(filePath, JSON.stringify({
+  const stored = {
     version: 1,
     kdf: 'crypto_pwhash_interactive',
     cipher: 'crypto_secretbox_easy',
     salt: b64(salt),
     nonce: b64(nonce),
-    ciphertext: b64(box),
-    public: publicProfile(identity)
-  }, null, 2), { mode: 0o600 });
+    ciphertext: b64(box)
+  };
+  if (publicData !== undefined) stored.public = publicData;
+
+  fs.writeFileSync(filePath, JSON.stringify(stored, null, 2), { mode: 0o600 });
 }
 
 export function loadEncryptedIdentity(filePath, passphrase) {
+  return loadEncryptedJson(filePath, passphrase);
+}
+
+export function loadEncryptedJson(filePath, passphrase) {
   const stored = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   const key = deriveKey(passphrase, unb64(stored.salt));
   const plaintext = sodium.crypto_secretbox_open_easy(
@@ -97,7 +107,7 @@ export function loadEncryptedIdentity(filePath, passphrase) {
   );
 
   if (!plaintext) {
-    throw new Error('Could not decrypt identity. Check the passphrase.');
+    throw new Error('Could not decrypt file. Check the passphrase.');
   }
 
   return JSON.parse(TEXT_DECODER.decode(plaintext));
