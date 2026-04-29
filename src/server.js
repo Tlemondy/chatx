@@ -119,6 +119,15 @@ function handleMessage(socket, raw) {
     return;
   }
 
+  if (packet.type === 'checkUsername') {
+    socket.send(JSON.stringify({
+      type: 'checkUsername',
+      username: packet.username,
+      available: !findUserByName(packet.username)
+    }));
+    return;
+  }
+
   if (packet.type === 'lookupId') {
     socket.send(JSON.stringify({ type: 'lookupId', userId: packet.userId, user: publicUser(findUserById(packet.userId)) }));
     return;
