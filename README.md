@@ -319,6 +319,8 @@ Set clients to use the tunnel hostname:
 
 Cloudflare terminates the outer WSS connection at its edge and forwards traffic through the tunnel. Chat message contents are still encrypted by the application before they reach Cloudflare, but Cloudflare can observe connection metadata, timing, hostnames, IP addresses, and ciphertext sizes.
 
+The server sends WebSocket keepalive pings every `server.keepAliveIntervalMs` milliseconds, defaulting to `30000`, so idle clients stay connected through network and proxy timeouts.
+
 ## Plain WebSocket Development Mode
 
 Plain `ws://` is refused unless explicitly enabled in config:
