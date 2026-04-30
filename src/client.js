@@ -276,6 +276,7 @@ function loadSavedGroups() {
 
   const saved = loadEncryptedJson(file, identityPassphrase);
   for (const group of saved.groups ?? []) {
+    group.members = normalizedGroupMembers(group.members);
     groups.set(group.name, group);
     for (const member of group.members ?? []) {
       contacts.set(member.userId, member);
@@ -291,7 +292,19 @@ function saveGroups() {
   }, identityPassphrase);
 }
 
+function normalizedGroupMembers(members = []) {
+  const normalized = [];
+  const seen = new Set();
+  for (const member of members) {
+    if (!member?.userId || member.userId === identity.userId || seen.has(member.userId)) continue;
+    seen.add(member.userId);
+    normalized.push(member);
+  }
+  return normalized;
+}
+
 function storeGroup(group) {
+  group.members = normalizedGroupMembers(group.members);
   groups.set(group.name, group);
   for (const member of group.members) {
     contacts.set(member.userId, member);
@@ -349,11 +362,10 @@ function clearScreen() {
 
 function saveInvitedGroup(invite, sender) {
   const existing = groups.get(invite.groupName);
-  const members = (invite.members ?? []).filter((member) => member.userId !== identity.userId);
   const group = {
     groupId: invite.groupId,
     name: invite.groupName,
-    members
+    members: invite.members
   };
   storeGroup(group);
   writeOutput(`${existing ? 'Updated' : 'Added'} group ${group.name} from ${sender.username}. Use /groupto ${group.name}`);
@@ -453,7 +465,7 @@ async function sendGroup(group, text) {
     groupName: group.name,
     text
   };
-  for (const member of group.members) {
+  for (const member of normalizedGroupMembers(group.members)) {
     await sendEncrypted(member, body, 'group-message');
   }
 }
