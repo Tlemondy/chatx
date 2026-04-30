@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 
 function parseArgs() {
   const args = new Map();
@@ -35,6 +35,7 @@ const config = readConfig().server;
 const host = config.host ?? '127.0.0.1';
 const port = config.port ?? 8443;
 const dataDir = config.dataDir ?? 'data/server';
+const keepAliveIntervalMs = config.keepAliveIntervalMs ?? 30000;
 const usersFile = path.join(dataDir, 'users.json');
 const messagesFile = path.join(dataDir, 'messages.json');
 const socketsByUser = new Map();
@@ -179,15 +180,38 @@ if (config.tls?.certFile && config.tls?.keyFile) {
 }
 
 const wss = new WebSocketServer({ server });
+
+function markAlive() {
+  this.isAlive = true;
+}
+
 wss.on('connection', (socket, request) => {
   if (!request.socket.encrypted && config.allowPlainWs !== true) {
     socket.close(1008, 'TLS is required.');
     return;
   }
+  socket.isAlive = true;
+  socket.on('pong', markAlive);
   socket.on('message', (raw) => handleMessage(socket, raw));
   socket.on('close', () => {
-    if (socket.userId) socketsByUser.delete(socket.userId);
+    if (socket.userId && socketsByUser.get(socket.userId) === socket) socketsByUser.delete(socket.userId);
   });
+});
+
+const keepAliveTimer = setInterval(() => {
+  for (const socket of wss.clients) {
+    if (socket.isAlive === false) {
+      socket.terminate();
+      continue;
+    }
+    if (socket.readyState !== WebSocket.OPEN) continue;
+    socket.isAlive = false;
+    socket.ping();
+  }
+}, keepAliveIntervalMs);
+
+wss.on('close', () => {
+  clearInterval(keepAliveTimer);
 });
 
 server.listen(port, host, () => {
