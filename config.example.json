@@ -7,7 +7,8 @@
       "keyFile": "certs/localhost.key"
     },
     "allowPlainWs": false,
-    "dataDir": "data/server"
+    "dataDir": "data/server",
+    "keepAliveIntervalMs": 30000
   },
   "client": {
     "serverUrl": "wss://127.0.0.1:8443",
