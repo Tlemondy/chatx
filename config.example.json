@@ -15,6 +15,7 @@
     "devModeAllowPlainWs": false,
     "tlsRejectUnauthorized": false,
     "identityDir": "data/clients",
+    "passphraseEnvVar": "CHATX_PASSPHRASE",
     "padding": {
       "enabled": true,
       "buckets": [512, 1024, 2048, 4096]

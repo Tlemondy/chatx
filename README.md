@@ -111,7 +111,13 @@ or:
 register
 ```
 
-Registration creates an encrypted local identity file. Login asks for the username and password for that local identity.
+Registration creates an encrypted local identity file. Login asks for the username and password for that local identity. After the first successful login, the client remembers the last local username on this device and uses it automatically on the next `npm start`.
+
+The identity password is still required unless you provide it through the configured environment variable. By default:
+
+```sh
+CHATX_PASSPHRASE='your password' npm start
+```
 
 Private encryption and signing keys stay local and are stored encrypted at rest.
 
@@ -248,7 +254,7 @@ data/server/*
 certs/*.key
 ```
 
-## Clearing Server Message Storage
+## Clearing Server Storage
 
 The server stores encrypted message records in:
 
@@ -263,6 +269,14 @@ npm run clear:messages
 ```
 
 This does not delete registered users, local identities, or saved local groups. Any undelivered queued messages on the server are lost.
+
+Stop the server before wiping data. To wipe all registered server users and stored server messages:
+
+```sh
+npm run wipe:server -- --yes
+```
+
+This resets the server database only. Local client identities and saved groups remain under `data/clients`.
 
 ## Cloudflare Tunnel Deployment
 
