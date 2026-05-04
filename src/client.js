@@ -84,17 +84,18 @@ function writeOutput(message, level = 'log') {
     return;
   }
 
-  const currentLine = rl.line;
-  const currentCursor = rl.cursor;
   readline.clearLine(process.stdout, 0);
   readline.cursorTo(process.stdout, 0);
   process.stdout.write(`${message}\n`);
   updatePrompt();
   rl.prompt(true);
-  rl.write(currentLine);
-  if (currentCursor < currentLine.length) {
-    readline.moveCursor(process.stdout, currentCursor - currentLine.length, 0);
-  }
+}
+
+function clearSubmittedLine() {
+  if (!process.stdout.isTTY) return;
+  readline.moveCursor(process.stdout, 0, -1);
+  readline.clearLine(process.stdout, 0);
+  readline.cursorTo(process.stdout, 0);
 }
 
 const args = parseArgs();
@@ -209,6 +210,37 @@ function groupsFile(username) {
   return path.join(config.identityDir ?? 'data/clients', `${username}.groups.json`);
 }
 
+function deviceFile() {
+  return path.join(config.identityDir ?? 'data/clients', '.device.json');
+}
+
+function readDeviceProfile() {
+  const file = deviceFile();
+  if (!fs.existsSync(file)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function saveDeviceProfile(username) {
+  const file = deviceFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify({ lastUsername: username }, null, 2), { mode: 0o600 });
+}
+
+function rememberedUsername() {
+  const username = readDeviceProfile().lastUsername;
+  if (username && fs.existsSync(identityFile(username))) return username;
+
+  const identityDir = config.identityDir ?? 'data/clients';
+  if (!fs.existsSync(identityDir)) return null;
+  const identityFiles = fs.readdirSync(identityDir).filter((file) => file.endsWith('.identity.json'));
+  if (identityFiles.length !== 1) return null;
+  return identityFiles[0].slice(0, -'.identity.json'.length);
+}
+
 function checkUsernameAvailable(username) {
   return new Promise((resolve) => {
     const waiters = pendingUsernameChecks.get(username) ?? [];
@@ -228,7 +260,8 @@ async function loginIdentity(username = null) {
     throw new Error(`No local identity exists for ${selectedUsername}. Register first.`);
   }
 
-  const passphrase = await promptHidden('Password: ');
+  const passphraseEnvVar = config.passphraseEnvVar ?? 'CHATX_PASSPHRASE';
+  const passphrase = process.env[passphraseEnvVar] ?? await promptHidden('Password: ');
   return {
     identity: loadEncryptedIdentity(file, passphrase),
     passphrase
@@ -260,6 +293,12 @@ async function registerIdentity() {
 async function promptAuth() {
   const argUsername = args.get('--user');
   if (argUsername) return loginIdentity(argUsername);
+
+  const autoUsername = rememberedUsername();
+  if (autoUsername) {
+    console.log(`Using local identity ${autoUsername}.`);
+    return loginIdentity(autoUsername);
+  }
 
   while (true) {
     const action = (await promptText('Login or register? [login/register]: ')).toLowerCase();
@@ -374,6 +413,7 @@ function saveInvitedGroup(invite, sender) {
 const session = await promptAuth();
 identity = session.identity;
 identityPassphrase = session.passphrase;
+saveDeviceProfile(identity.username);
 loadSavedGroups();
 ws.send(JSON.stringify({ type: 'register', ...publicProfile(identity) }));
 
@@ -513,6 +553,7 @@ rl.on('line', async (line) => {
     rl.prompt();
     return;
   }
+  clearSubmittedLine();
   if (text === '/quit') {
     rl.close();
     ws.close();
@@ -548,9 +589,13 @@ rl.on('line', async (line) => {
     const name = text.slice(4).trim();
     const recipient = await lookupUser(name);
     if (recipient) {
-      activeTarget = { type: 'user', recipient };
-      updatePrompt();
-      writeOutput(`Recipient set to ${recipient.username} (${recipient.userId})`);
+      if (recipient.userId === identity.userId) {
+        writeOutput('Cannot send direct messages to yourself.', 'warn');
+      } else {
+        activeTarget = { type: 'user', recipient };
+        updatePrompt();
+        writeOutput(`Recipient set to ${recipient.username} (${recipient.userId})`);
+      }
     }
     rl.prompt();
     return;
